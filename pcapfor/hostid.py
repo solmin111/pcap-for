@@ -17,28 +17,24 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-# 정상 프로그램이 거의 실행되지 않는 위치 (소문자, 경로 부분 문자열)
 SUSPICIOUS_DIRS = (
     "\\appdata\\local\\temp\\", "\\windows\\temp\\", "\\downloads\\",
     "\\users\\public\\", "\\$recycle.bin\\",
 )
-# 이름이 같으면 반드시 \Windows\ 아래에 있어야 하는 시스템 프로세스
 SYSTEM_NAMES = {
     "svchost.exe", "lsass.exe", "csrss.exe", "services.exe", "winlogon.exe",
     "smss.exe", "explorer.exe", "spoolsv.exe", "taskhostw.exe", "rundll32.exe",
     "dllhost.exe", "conhost.exe", "wininit.exe", "lsm.exe", "searchindexer.exe",
 }
 
-
 @dataclass(frozen=True)
 class SigInfo:
-    status: str   # Valid | NotSigned | HashMismatch | ... | Unknown
-    signer: str   # 인증서 CN ("" 이면 없음)
+    status: str
+    signer: str
 
     @property
     def signed(self) -> bool:
         return self.status == "Valid"
-
 
 def _levenshtein1(a: str, b: str) -> bool:
     """편집 거리가 정확히 1 인가 (svch0st.exe 같은 유사 이름 탐지)."""
@@ -52,7 +48,6 @@ def _levenshtein1(a: str, b: str) -> bool:
     while i < len(a) and a[i] == b[i]:
         i += 1
     return a[i:] == b[i + 1:]
-
 
 def location_flags(path: str, name: str) -> list[tuple[str, str]]:
     """(코드, 설명) 목록. 경로를 모르면 판단하지 않는다."""
@@ -72,7 +67,6 @@ def location_flags(path: str, name: str) -> list[tuple[str, str]]:
                 flags.append(("lookalike", f"시스템 프로세스와 한 글자 다른 이름: {name} ≈ {sysname}"))
                 break
     return flags
-
 
 class FileIdentity:
     """해시·서명 캐시. 경로+크기+수정시각이 같으면 다시 해시하지 않는다."""

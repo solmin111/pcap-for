@@ -10,20 +10,19 @@ from typing import Optional
 EXT_SERVER_NAME = 0x0000
 EXT_ECH = 0xFE0D
 
-
 def client_hello_sni(stream: bytes) -> tuple[Optional[str], bool]:
     """(SNI 또는 None, ECH 사용 여부)."""
     try:
-        if len(stream) < 9 or stream[0] != 0x16:   # handshake record
+        if len(stream) < 9 or stream[0] != 0x16:
             return None, False
         rec_len = int.from_bytes(stream[3:5], "big")
         body = stream[5: 5 + rec_len]
-        if not body or body[0] != 0x01:            # ClientHello
+        if not body or body[0] != 0x01:
             return None, False
-        p = 4 + 2 + 32                              # 헤더 + 버전 + random
-        p += 1 + body[p]                            # session id
-        p += 2 + int.from_bytes(body[p: p + 2], "big")   # cipher suites
-        p += 1 + body[p]                            # compression
+        p = 4 + 2 + 32
+        p += 1 + body[p]
+        p += 2 + int.from_bytes(body[p: p + 2], "big")
+        p += 1 + body[p]
         end = min(len(body), p + 2 + int.from_bytes(body[p: p + 2], "big"))
         p += 2
         sni, ech = None, False

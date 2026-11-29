@@ -33,7 +33,6 @@ from .timeline import Event, Suggestion, Timeline
 RULE_PREFIX = "pcapfor-block-"
 MODES = ("off", "suggest", "ask", "auto")
 
-
 @dataclass
 class Block:
     bid: int
@@ -45,19 +44,18 @@ class Block:
     start_time: float
     risk: float
     reasons: list
-    created: float                 # 제안 시각
-    status: str = "pending"        # pending | active | denied | expired | removed | failed | dry-run
-    approved_by: str = ""          # user | auto
-    applied: float = 0.0           # 실제 적용 시각
+    created: float
+    status: str = "pending"
+    approved_by: str = ""
+    applied: float = 0.0
     expires: float = 0.0
     removed: float = 0.0
-    skipped: list = field(default_factory=list)   # 차단 금지 목록이라 뺀 IP와 이유
-    log: list = field(default_factory=list)       # [{ts, action, detail}]
+    skipped: list = field(default_factory=list)
+    log: list = field(default_factory=list)
     error: str = ""
 
     def note(self, ts: float, action: str, detail: str = "") -> None:
         self.log.append({"ts": ts, "action": action, "detail": detail})
-
 
 def _default_executor(argv: list[str]) -> tuple[int, str]:
     if sys.platform != "win32":
@@ -68,7 +66,6 @@ def _default_executor(argv: list[str]) -> tuple[int, str]:
         return r.returncode, (r.stdout + r.stderr).strip()
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
-
 
 class Blocker:
     def __init__(self, mode: str = "suggest", ttl: float = 1800.0, allow=(),
@@ -90,7 +87,6 @@ class Blocker:
         self.blocks: list[Block] = []
         self._load()
 
-    # ------------------------------------------------------------ 허용 목록
     def add_allow(self, ip: str, why: str) -> None:
         self.allow.setdefault(ip, why)
 
@@ -116,13 +112,12 @@ class Blocker:
                     out.append(line)
         return out
 
-    # ------------------------------------------------------------ 명령
     @staticmethod
     def add_commands(b: Block) -> list[list[str]]:
         ips = ",".join(b.ips)
         return [["netsh", "advfirewall", "firewall", "add", "rule", f"name={b.rule}",
                  f"dir={d}", "action=block", f"remoteip={ips}", "enable=yes"]
-                for d in ("out", "in")]   # 근거는 규칙 설명 대신 상태 파일·보고서에 남긴다
+                for d in ("out", "in")]
 
     @staticmethod
     def delete_command(rule: str) -> list[str]:
@@ -132,7 +127,6 @@ class Blocker:
     def show(argv: list[str]) -> str:
         return " ".join(f'"{a}"' if " " in a else a for a in argv)
 
-    # ------------------------------------------------------------ 흐름
     def offer(self, sug: Suggestion, now: float) -> Optional[Block]:
         """차단 제안을 받는다. off 면 무시, auto 면 즉시 적용."""
         if self.mode == "off":
@@ -143,7 +137,7 @@ class Blocker:
             (skipped.append(f"{ip}: {why}") if why else ok_ips.append(ip))
         if any(b.status in ("pending", "active") and b.proc_key == sug.proc_key
                and set(ok_ips) <= set(b.ips) for b in self.blocks):
-            return None  # 이미 같은 제안이 대기 중이거나 적용 중
+            return None
         bid = max((b.bid for b in self.blocks), default=0) + 1
         b = Block(bid=bid, rule=f"{RULE_PREFIX}{bid}", ips=ok_ips, proc_key=sug.proc_key,
                   proc_name=sug.proc_name, pid=sug.pid, start_time=sug.start_time,
@@ -176,7 +170,7 @@ class Blocker:
             if rc != 0:
                 b.status, b.error = "failed", out[:300]
                 b.note(now, "적용 실패", b.error)
-                self.run(self.delete_command(b.rule))   # 반쯤 만들어진 규칙 정리
+                self.run(self.delete_command(b.rule))
                 self._emit(b, now, "block_failed", f"차단 실패 #{b.bid}: {b.error[:80]}")
                 self._save()
                 return b
@@ -222,7 +216,7 @@ class Blocker:
             if b.status == "active":
                 self.unblock(b.bid, now, "전체 롤백")
                 n += 1
-        if sys.platform == "win32" and not self.dry_run:   # 상태 파일이 없어진 경우까지 정리
+        if sys.platform == "win32" and not self.dry_run:
             self.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
                       f"Get-NetFirewallRule -DisplayName '{RULE_PREFIX}*' -ErrorAction SilentlyContinue"
                       " | Remove-NetFirewallRule"])
@@ -246,7 +240,6 @@ class Blocker:
         self._save()
         return out or ("종료됨" if rc == 0 else "실패")
 
-    # ------------------------------------------------------------ 기록
     def _emit(self, b: Block, ts: float, code: str, text: str) -> None:
         if self.timeline is not None:
             self.timeline.add(Event(ts=ts, proc_key=b.proc_key, proc_name=b.proc_name, pid=b.pid,

@@ -21,18 +21,16 @@ from .timeline import (CONFIRMED, ESTIMATED, PARTIAL, UNKNOWN, Event, Suggestion
                        Timeline, level_of)
 from .tlsparse import client_hello_sni
 
-REFIRE_SEC = 1800.0   # 같은 (프로세스, 신호, 목적지)는 이 시간 안에 다시 알리지 않음
-
+REFIRE_SEC = 1800.0
 
 def _registered(name: str) -> Optional[str]:
     """도메인의 마지막 두 라벨 (IP 면 None). 공개 접미사 목록은 쓰지 않는 단순 근사."""
     parts = name.rstrip(".").split(".")
     if len(parts) < 2 or parts[-1].isdigit():
         return None
-    if len(parts) >= 3 and parts[-2] in ("co", "or", "go", "ac", "ne", "com"):  # kakao.co.kr 등
+    if len(parts) >= 3 and parts[-2] in ("co", "or", "go", "ac", "ne", "com"):
         return ".".join(parts[-3:])
     return ".".join(parts[-2:])
-
 
 class HostMonitor:
     def __init__(self, resolver: Optional[ProcessResolver], store: ProfileStore,
@@ -44,38 +42,37 @@ class HostMonitor:
         self.identity = identity or FileIdentity()
         self.local_ips = set(local_ips)
         self.learning = learning
-        self.window = window          # 패턴 분석 창 (초)
-        self.grace = grace            # 이 시간 동안은 귀속을 더 기다린다
+        self.window = window
+        self.grace = grace
         self.timeline = Timeline()
         self.attr: dict[int, Optional[ProcInfo]] = {}
-        self.sess_proc: dict[int, str] = {}       # sid -> 프로파일 키 (보고서·피해 장부용)
+        self.sess_proc: dict[int, str] = {}
         self.stats: Counter = Counter()
         self._fired: dict[tuple, float] = {}
-        self._counted: dict[int, int] = {}        # sid -> 이미 반영한 업로드 바이트
+        self._counted: dict[int, int] = {}
         self._conn_counted: set[int] = set()
-        self._names: dict[str, tuple[str, str]] = {}   # ip -> (도메인, 확신도)
+        self._names: dict[str, tuple[str, str]] = {}
         self._dns_idx = 0
         self._sni: dict[int, tuple[Optional[str], bool]] = {}
         self._context_done: set[tuple] = set()
         self._identity_done: set[str] = set()
         self._suggested: dict[str, float] = {}
-        self.dest_ips: dict[tuple, set] = defaultdict(set)   # (프로세스, 목적지) -> 원격 IP
-        self.proc_info: dict[str, ProcInfo] = {}            # 프로세스 키 -> 최근 ProcInfo
-        self.dns_servers: set[str] = set()                   # 차단 금지 목록에 넣을 DNS 서버
-        self.suggestions: list[Suggestion] = []              # 아직 차단 모듈이 안 가져간 제안
-        self.dns_sessions: set[int] = set()                  # 귀속 대상에서 뺀 DNS 질의 세션
+        self.dest_ips: dict[tuple, set] = defaultdict(set)
+        self.proc_info: dict[str, ProcInfo] = {}
+        self.dns_servers: set[str] = set()
+        self.suggestions: list[Suggestion] = []
+        self.dns_sessions: set[int] = set()
         self._sid_label: dict[int, str] = {}
-        self.evidence = EvidenceStore()                      # 판단 → 원본 증거 추적용 ID
+        self.evidence = EvidenceStore()
         self._last_sweep = started_at
 
-    # ------------------------------------------------------------ 패킷 단위
     def _orient(self, s) -> Optional[tuple]:
         """(로컬 IP, 로컬 포트, 원격 IP, 원격 포트, 나가는 연결인가)."""
         if s.client in self.local_ips:
             return s.client, s.cport, s.server, s.sport, True
         if s.server in self.local_ips:
             return s.server, s.sport, s.client, s.cport, False
-        if not self.local_ips:  # 로컬 IP 를 모르면 사설 대역 쪽을 로컬로 본다
+        if not self.local_ips:
             if not B.is_external(s.client) and B.is_external(s.server):
                 return s.client, s.cport, s.server, s.sport, True
             if not B.is_external(s.server) and B.is_external(s.client):
@@ -91,9 +88,8 @@ class HostMonitor:
             info = self.resolver.resolve(s.proto, *o[:4])
             self.attr[s.sid] = info
             if info is None and first_try:
-                self.resolver.wake()   # 새 연결의 첫 패킷: 끝나기 전에 테이블을 바로 다시 읽는다
+                self.resolver.wake()
 
-    # ------------------------------------------------------------ 목적지 이름
     def _update_names(self, data) -> None:
         msgs = data.dns_messages
         for _, msg, _ in msgs[self._dns_idx:]:
@@ -122,7 +118,6 @@ class HostMonitor:
             return remote, f"{remote}:{rport} (QUIC, 서버 이름 확인 불가)", UNKNOWN
         return remote, f"{remote}:{rport} (서버 이름 확인 불가)", UNKNOWN
 
-    # ------------------------------------------------------------ 이벤트
     def _event(self, key, info, ts, code, points, text, cert=CONFIRMED, dest="",
                evidence=None, name=None, refs=None, measure=None) -> Optional[Event]:
         """refs: 근거 증거 [("net", 세션, orient, 이름) | ("host", 경로, sha, 서명상태, 서명자)
@@ -161,7 +156,6 @@ class HostMonitor:
                 return 0
         return B.WEIGHTS[code]
 
-    # ------------------------------------------------------------ 스윕
     def sweep(self, data, findings, now: float) -> list[Event]:
         before = len(self.timeline.events)
         self._update_names(data)
@@ -178,22 +172,19 @@ class HostMonitor:
             if not o or not B.is_external(o[2]):
                 continue
             if s.proto == "udp" and o[3] == 53:
-                # DNS 질의는 프로그램이 아니라 OS 리졸버(Dnscache)가 수 ms 짜리 소켓으로 대신 보낸다.
-                # 프로세스 귀속·프로파일 대상에서 빼고, DNS 터널링/DGA 는 detect.py 가 따로 본다.
                 self.dns_sessions.add(s.sid)
                 continue
-            # 핸드셰이크만 오고 첫 데이터(ClientHello)가 아직이면 목적지 이름을 모르니 기다린다
             if s.proto == "tcp" and not (s.bytes_c2s or s.bytes_s2c) \
                     and not (s.fin_seen or s.rst_seen) and now - s.first_ts < self.grace:
                 continue
             info = self.attr.get(s.sid)
             linger = self.resolver.linger_sec if self.resolver else 0
             if info is None and self.resolver and now - s.last_ts <= linger:
-                info = self.resolver.resolve(s.proto, *o[:4])   # 캐시에 늦게 들어온 경우
+                info = self.resolver.resolve(s.proto, *o[:4])
                 if info:
                     self.attr[s.sid] = info
             if info is None and now - s.first_ts < self.grace:
-                continue                      # 아직 귀속을 기다리는 중
+                continue
             key = info.key if info else UNATTRIBUTED
             self.sess_proc[s.sid] = key
             if info is None:
@@ -203,7 +194,7 @@ class HostMonitor:
         rule_by_sid = defaultdict(list)
         for f in findings:
             if f.title.startswith("C2 비커닝"):
-                continue   # 프로세스별 비커닝 분석이 대신한다 (이중 계산 방지)
+                continue
             for sid in f.session_ids:
                 rule_by_sid[sid].append(f)
 
@@ -226,7 +217,6 @@ class HostMonitor:
         monitor = not self.learning
         cert_proc = CONFIRMED if attributed else ESTIMATED
 
-        # -- 맥락: 실행 관측
         if (key, "proc") not in self._context_done:
             self._context_done.add((key, "proc"))
             if attributed:
@@ -241,15 +231,11 @@ class HostMonitor:
                             "프로세스를 특정하지 못한 외부 연결 발생 (짧은 연결이거나 권한 부족)",
                             UNKNOWN)
 
-        # -- 실행 파일 신원 (해시가 바뀔 때마다 한 번)
         if attributed and info.path:
             self._check_identity(key, info, prof, now, monitor)
 
-        # 사용자가 정상으로 확인(trust)한 프로그램은 행동 신호 점수를 주지 않는다.
-        # (실행 파일 변경 감시는 위 _check_identity 에서 계속한다)
         behavior_on = monitor and not prof.user_trusted
 
-        # -- 학습 기간에 없던 프로세스 (감시 중에 기록된 것도 '평소'로 치지 않는다 → 재시연해도 동일)
         if behavior_on and not prof.learned and attributed and not browser and self.store.has_baseline \
                 and (key, "newproc") not in self._context_done:
             self._context_done.add((key, "newproc"))
@@ -270,9 +256,8 @@ class HostMonitor:
                                             f"이 실행 파일 경로가 없음 · 가중치 {pts}",
                                  "trusted_signer": trusted})
 
-        # -- 업로드량 집계 (델타)
         delta_out = 0
-        contrib = []                     # 이번 스윕에 업로드가 늘어난 세션 (업로드 급증의 증거)
+        contrib = []
         for s, _, o in items:
             out_bytes = s.bytes_c2s if o[4] else s.bytes_s2c
             d = max(0, out_bytes - self._counted.get(s.sid, 0))
@@ -283,7 +268,6 @@ class HostMonitor:
         prof.bytes_out += delta_out
         rate = delta_out / (elapsed / 60.0)
 
-        # -- 목적지별
         flows = defaultdict(list)
         for s, inf, o in items:
             dkey, label, dcert = self._dest(s, o[2], o[3])
@@ -292,7 +276,6 @@ class HostMonitor:
         for dkey, fl in flows.items():
             self._analyze_flow(key, info, prof, dkey, fl, browser, behavior_on, now)
 
-        # -- 업로드 급증
         if self.learning:
             prof.out_rate_peak = max(prof.out_rate_peak, rate)
         elif behavior_on and rate >= B.THRESH["upload_floor"] and rate >= prof.out_rate_peak * B.THRESH["upload_ratio"]:
@@ -313,7 +296,6 @@ class HostMonitor:
                                  "threshold": round(need),
                                  "by_session": [{"sid": s_.sid, "bytes": d_} for d_, s_, _ in top]})
 
-        # -- 기존 규칙 탐지 결과를 이 프로세스에 귀속
         for s, _, o in items:
             for f in rule_by_sid.get(s.sid, []):
                 self._event(key, info, s.first_ts, "rule:" + f.title, B.RULE_POINTS.get(f.severity, 0),
@@ -321,7 +303,6 @@ class HostMonitor:
                             refs=[("rule", f), ("net", s, o, self._dest(s, o[2], o[3])[1])],
                             measure={"summary": f"{f.severity} 등급 규칙 → {B.RULE_POINTS.get(f.severity, 0)}점"})
 
-        # -- 차단 제안 (위험도 '높음' 도달)
         risk = self.timeline.risk(key, now)
         if monitor and not prof.user_trusted and level_of(risk) == "높음" \
                 and now - self._suggested.get(key, -1e18) > REFIRE_SEC:
@@ -378,7 +359,6 @@ class HostMonitor:
                                 learned=self.learning)
             prof.dests[dkey] = base
         known = base.learned
-        # 평소 도메인의 새 하위 서버(cdn3.kakao.com 등)는 새 목적지로 보지 않는다
         reg = _registered(dkey)
         known_domain = (not known and reg is not None and any(
             b.learned and _registered(d) == reg for d, b in prof.dests.items()))
@@ -390,7 +370,7 @@ class HostMonitor:
             prof.conn_count += 1
             base.count += 1
             base.last_seen = max(base.last_seen, s.first_ts)
-            if self.learning:   # 감시 모드에선 '평소'를 오염시키지 않는다
+            if self.learning:
                 base.times.append(s.first_ts)
                 del base.times[:-MAX_TIMES]
                 if o[3] not in base.ports:
@@ -411,7 +391,6 @@ class HostMonitor:
                         f"평소 쓰던 도메인의 새 서버: {label}", dcert, dest=dkey, refs=first_ref,
                         measure={"summary": f"등록 도메인 '{reg}' 가 학습 프로파일에 있음"})
         elif not browser and self.store.has_baseline:
-            # 새 목적지가 여러 개여도 점수는 한 번만 (업데이트 CDN 등으로 점수가 부풀지 않게)
             pts = self._capped(key, "new_dest", first.first_ts)
             self._event(key, info, first.first_ts, "new_dest", pts,
                         f"새로운 외부 목적지 연결: {label}", dcert, dest=dkey, refs=first_ref,
@@ -508,7 +487,6 @@ class HostMonitor:
                             f"실행 파일 변경 (서명자 동일: {sig.signer}) → 정상 업데이트로 추정{kept}", ESTIMATED,
                             refs=href, measure={"summary": f"이전 {prof.sha256[:12]}… → 현재 {sha[:12]}…"})
             if not same_signer and prof.user_trusted:
-                # 사용자가 확인한 것과 다른 파일이 같은 경로에서 실행됨 → 신뢰를 자동 해제
                 prof.user_trusted = False
                 self._event(key, info, ts, "trust_revoked", 0,
                             "사용자 신뢰 해제: 정상으로 확인한 뒤 실행 파일이 바뀌었고 서명자가 같지 않음",
@@ -535,7 +513,6 @@ class HostMonitor:
             self._event(key, info, ts, code, B.WEIGHTS[code], text, CONFIRMED, refs=href,
                         measure={"summary": "실행 경로 문자열 규칙 일치 (hostid.location_flags)"})
 
-    # ------------------------------------------------------------ 요약
     def _unattributed_breakdown(self, data=None) -> list:
         """미귀속 세션을 '프로토콜/원격 포트'별로 집계 (무엇이 안 붙는지 진단용)."""
         c = Counter()
@@ -553,7 +530,7 @@ class HostMonitor:
             "unattributed_by": self._unattributed_breakdown(),
             "profiles": len(self.store.profiles),
             "learning_min": round(self.store.learning_sec / 60, 1),
-            "attribution_rate": round(attributed / total, 3) if total else None,   # 외부 세션 기준
+            "attribution_rate": round(attributed / total, 3) if total else None,
             "unattributed_sessions": total - attributed,
             "pid_reuse": r.get("pid_reuse", 0),
         }

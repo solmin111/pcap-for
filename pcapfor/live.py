@@ -37,7 +37,7 @@ class LiveEngine:
     def __init__(self, ioc_path=None, hostmon=None):
         self.data, self.table, self.ioc_path = AnalysisData(), SessionTable(), ioc_path; self.packet_count = self.byte_count = 0
         self.timeline, self.started_at = Counter(), time.time(); self.findings, self.lock, self._seen = [], threading.Lock(), set()
-        self.hostmon, self.new_events = hostmon, []  # HostMonitor(프로세스 귀속·프로파일). None 이면 기존 동작 그대로
+        self.hostmon, self.new_events = hostmon, []
 
     def ingest(self, raw):
         pkt = decode(raw)
@@ -67,7 +67,6 @@ def _print_event(e) -> None:
     elif e.code == "block_suggest":
         print(f"\n[{stamp}] [!!] {e.proc_name}(PID {e.pid}) {e.text}")
 
-
 def _write_outputs(engine, blocker, host_ip: str, events_path: str | None,
                    report_path: str | None, save_path: str | None = None,
                    saved_packets: int = 0) -> dict:
@@ -94,16 +93,13 @@ def _write_outputs(engine, blocker, host_ip: str, events_path: str | None,
         print(f"사고 보고서: {report_path} (브라우저에서 Ctrl+P → PDF로 저장)")
     return doc
 
-
 HELP_CMDS = ("명령: approve N / deny N / trust N / unblock N / kill N / list / rollback / help "
              "(입력 후 Enter)")
-
 
 def _stdin_reader(q) -> None:
     import sys
     for line in sys.stdin:
         q.put(line.strip())
-
 
 def _handle_command(cmd: str, blocker, resolver, now: float, hostmon=None) -> None:
     parts = cmd.split()
@@ -117,7 +113,6 @@ def _handle_command(cmd: str, blocker, resolver, now: float, hostmon=None) -> No
         elif op in ("deny", "n"):
             print(f"  → {blocker.describe(blocker.deny(int(arg), now))}")
         elif op == "trust":
-            # 차단하지 않고, 이 프로그램을 '정상'으로 등록해 다음부터 행동 신호로 경고하지 않는다
             b = blocker.get(int(arg))
             if b is None:
                 raise ValueError(f"차단 #{arg} 가 없습니다")
@@ -153,7 +148,6 @@ def _handle_command(cmd: str, blocker, resolver, now: float, hostmon=None) -> No
     except (ValueError, IndexError) as exc:
         print(f"  → {exc}")
 
-
 def _offer(blocker, sug, now: float) -> None:
     b = blocker.offer(sug, now)
     if b is None:
@@ -174,7 +168,6 @@ def _offer(blocker, sug, now: float) -> None:
         print("    → 제안 모드: 직접 적용하려면 관리자 터미널에서 아래 명령 실행 (또는 --block ask)")
         for argv in blocker.add_commands(b):
             print("      " + blocker.show(argv))
-
 
 def run_live(duration: float, sweep_sec: float, ioc_path: str | None,
              save_path: str | None, gui: bool = False, learn: bool = False,
@@ -273,7 +266,7 @@ def run_live(duration: float, sweep_sec: float, ioc_path: str | None,
                           f" / 프로세스 {len(store.profiles)}", end="\r")
         except KeyboardInterrupt:
             print("\n중단됨 - 최종 스윕 실행")
-        print()   # 진행 표시줄(\r) 뒤에 출력이 겹치지 않게
+        print()
         for f in engine.sweep():
             _print_finding(f)
         for e in engine.new_events:
@@ -315,7 +308,6 @@ def run_live(duration: float, sweep_sec: float, ioc_path: str | None,
     print(f"\n종료 - 누적 탐지 {n}건 · 사건 {len(doc['incidents'])}건")
     high = any(i["level"] == "높음" for i in doc["incidents"])
     return 2 if (n or high) else 0
-
 
 def unblock_all() -> int:
     """--unblock-all: 이 도구가 만든 방화벽 규칙을 모두 지운다."""

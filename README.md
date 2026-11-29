@@ -40,6 +40,11 @@ python -m pcapfor capture.pcap --ioc iocs.txt \
 분석 결과를 다크 SOC 스타일 대시보드로 보여줍니다. 데이터가 JSON으로 내장된
 단일 HTML이라 그대로 제출·공유할 수 있습니다.
 
+<p align="center">
+  <img src="assets/gui_overview.png" width="760" alt="Overview 대시보드"><br>
+  <img src="assets/gui_topology.png" width="380" alt="Topology"> <img src="assets/gui_timeline.png" width="380" alt="Timeline">
+</p>
+
 - **Overview**: 요약 카드 · 트래픽 타임라인 · 프로토콜 분포 · Top talkers · 우측 탐지 피드(클릭 시 증거/MITRE/대응 펼침)
 - **Timeline**: 탐지기 레인별 공격 연대기. 각 탐지의 최초 관찰 시각을 점으로 표시, 점 클릭 시 상세
 - **Topology**: 호스트 노드 그래프. 내부/외부/탐지 연루 색 구분, 엣지 굵기=전송량, 노드 클릭 시 호스트 상세
@@ -81,6 +86,10 @@ python -m pcapfor --live --gui                  # 라이브 GUI 대시보드 (lo
 | 수집 방법 | Windows raw socket(`SIO_RCVALL`)으로 기본 인터페이스의 IPv4 패킷 수신 |
 | 탐지 범위 | 파일 분석과 동일한 파이프라인·탐지기 사용 (이더넷 계층이 없어 ARP 스푸핑만 제외) |
 | 증거 보존 | `--save` 로 수신 패킷을 pcap 에 실시간 기록, 나중에 파일 모드로 재분석 가능 |
+
+**호스트 감시·차단**: 라이브 모드는 각 연결을 실행 프로세스에 귀속하고 행동 점수로 의심 통신을 가려냅니다.
+위험한 목적지 IP는 승인(또는 자동) 시 Windows 방화벽(`netsh advfirewall`) 아웃바운드 규칙으로 차단하고 언제든 되돌릴 수 있으며,
+각 사건은 피해 장부·사고 보고서로 정리됩니다.
 
 탐지 스윕은 `--sweep` 초(기본 10)마다 돌고, 같은 탐지는 한 번만 알립니다.
 `--duration 0`(기본)이면 Ctrl+C 로 멈출 때까지 감시하며, 종료 시 누적 탐지 수에 따라

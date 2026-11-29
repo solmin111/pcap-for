@@ -18,7 +18,7 @@ from .behavior import MITRE
 from .procmap import UNATTRIBUTED
 from .timeline import CONFIRMED, ESTIMATED, PARTIAL, UNKNOWN
 
-CONTENT = {   # 종류 -> (표시, 내용 확인 가능 여부의 확신도)
+CONTENT = {
     "plain": ("평문 프로토콜 (HTTP/FTP/SMTP/Telnet)", CONFIRMED),
     "plain_guess": ("평문으로 보이는 자체 프로토콜", PARTIAL),
     "tls": ("TLS 암호화", UNKNOWN),
@@ -27,17 +27,14 @@ CONTENT = {   # 종류 -> (표시, 내용 확인 가능 여부의 확신도)
     "empty": ("데이터 없음 (연결 시도만)", CONFIRMED),
 }
 
-
 def _entropy(b: bytes) -> float:
     if not b:
         return 0.0
     n = len(b)
     return -sum(c / n * math.log2(c / n) for c in Counter(b).values())
 
-
 def _printable(b: bytes, n: int = 90) -> str:
     return "".join(chr(c) if 32 <= c < 127 else "." for c in b[:n])
-
 
 def _classify(s, plain_sids: set, sni: dict) -> tuple[str, float, bytes]:
     if s.proto == "udp":
@@ -55,12 +52,10 @@ def _classify(s, plain_sids: set, sni: dict) -> tuple[str, float, bytes]:
         return "enc_guess", ent, b""
     return "plain_guess", ent, head
 
-
 def _ts(ts: float) -> str:
     if not ts:
         return "-"
     return datetime.fromtimestamp(ts).astimezone().strftime("%Y-%m-%d %H:%M:%S")
-
 
 def _fmt_bytes(n: float) -> str:
     for unit in ("B", "KB", "MB", "GB"):
@@ -68,7 +63,6 @@ def _fmt_bytes(n: float) -> str:
             return f"{n:.0f}{unit}" if unit == "B" else f"{n:.1f}{unit}"
         n /= 1024
     return f"{n:.1f}GB"
-
 
 def build_doc(engine, blocker=None, now: float = 0.0, host_ip: str = "",
               evidence_pcap: dict | None = None) -> dict:
@@ -78,7 +72,7 @@ def build_doc(engine, blocker=None, now: float = 0.0, host_ip: str = "",
     패킷 번호(frame.number)가 이 파일 기준이라고 보고서에 명시한다.
     """
     hm = engine.hostmon
-    hm.evidence.refresh()              # 세션은 계속 자라므로 증거 값을 최신으로
+    hm.evidence.refresh()
     data = engine.data
     now = now or max((s.last_ts for s in data.sessions), default=0.0)
     blocks = blocker.blocks if blocker else []
@@ -102,7 +96,6 @@ def build_doc(engine, blocker=None, now: float = 0.0, host_ip: str = "",
         pblocks = [b for b in blocks if b.proc_key == key]
         blocked_at = min((b.applied for b in pblocks if b.applied), default=0.0)
 
-        # -- 목적지별 통신 기록
         dests: dict[str, dict] = {}
         kinds = Counter()
         kind_bytes = Counter()
@@ -158,10 +151,8 @@ def build_doc(engine, blocker=None, now: float = 0.0, host_ip: str = "",
         after_out = sum(d["after_block_bytes_out"] for d in dest_list)
         after_est = sum(d["after_block_established"] for d in dest_list)
 
-        # -- 확인된 노출 (평문 규칙 탐지)
         exposures = [{"text": e.text, "evidence": e.evidence} for e in scored if e.code.startswith("rule:")]
 
-        # -- 세 칸 정리
         confirmed, estimated, unknown = [], [], []
         if info:
             confirmed.append(f"프로세스: {info.name} (PID {info.pid}), 경로 {info.path or '확인 불가(권한)'}")
@@ -214,7 +205,6 @@ def build_doc(engine, blocker=None, now: float = 0.0, host_ip: str = "",
             unknown.append("이 연결을 만든 프로세스 (조회 전에 끝났거나 권한 부족)")
 
         mitre = sorted({MITRE[e.code] for e in scored if e.code in MITRE})
-        # 최고 위험도가 어떤 신호들의 합인지 (위험도 창 안의 점수 이벤트)
         peak_ev = max(scored, key=lambda e: (e.risk, -e.ts)) if scored else None
         breakdown = ([{"code": e.code, "text": e.text, "points": e.points, "ts": e.ts,
                        "evidence_ids": e.evidence_ids}

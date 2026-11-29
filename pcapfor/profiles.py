@@ -20,10 +20,9 @@ from dataclasses import asdict, dataclass, field
 from typing import Optional
 
 PROFILE_VERSION = 1
-MAX_TIMES = 64            # 목적지별로 보관하는 최근 연결 시각 수
+MAX_TIMES = 64
 MAX_ANOMALIES = 50
-FORGET_SEC = 30 * 86400   # 30일 안 보인 목적지는 평소 목록에서 뺀다
-
+FORGET_SEC = 30 * 86400
 
 @dataclass
 class DestBaseline:
@@ -31,16 +30,15 @@ class DestBaseline:
     last_seen: float
     count: int = 0
     ports: list = field(default_factory=list)
-    times: list = field(default_factory=list)   # 최근 연결 시작 시각
+    times: list = field(default_factory=list)
     bytes_out: int = 0
-    learned: bool = True                         # 학습 모드에서 본 목적지인가
+    learned: bool = True
 
     def interval(self) -> Optional[float]:
         """학습된 평소 연결 주기(간격 중앙값). 간격 4개 미만이면 None."""
         ts = sorted(self.times)
         gaps = [b - a for a, b in zip(ts, ts[1:]) if b - a > 0.5]
         return statistics.median(gaps) if len(gaps) >= 4 else None
-
 
 @dataclass
 class ProcessProfile:
@@ -49,19 +47,16 @@ class ProcessProfile:
     path: str
     first_seen: float
     last_seen: float
-    learned: bool = True                 # 학습 모드에서 처음 본 프로세스인가
+    learned: bool = True
     sha256: str = ""
     sig_status: str = ""
     signer: str = ""
-    file_history: list = field(default_factory=list)   # [{ts, sha256, sig_status, signer}]
-    dests: dict = field(default_factory=dict)          # 목적지 -> DestBaseline
+    file_history: list = field(default_factory=list)
+    dests: dict = field(default_factory=dict)
     conn_count: int = 0
     bytes_out: int = 0
-    out_rate_peak: float = 0.0           # 학습 중 관측한 최대 업로드 속도(바이트/분)
-    anomalies: list = field(default_factory=list)      # [{ts, code, text}]
-    # 사용자가 차단 제안에 'trust' 로 답해 정상으로 확인한 프로그램.
-    # 행동 신호(새 목적지·비커닝·업로드 등) 점수는 주지 않지만, 실행 파일이 바뀌면
-    # (서명자가 같지 않은 한) 신뢰를 자동 해제한다. 확인한 시점의 해시를 같이 남긴다.
+    out_rate_peak: float = 0.0
+    anomalies: list = field(default_factory=list)
     user_trusted: bool = False
     trusted_sha256: str = ""
     trusted_at: float = 0.0
@@ -70,12 +65,11 @@ class ProcessProfile:
         self.anomalies.append({"ts": ts, "code": code, "text": text})
         del self.anomalies[:-MAX_ANOMALIES]
 
-
 class ProfileStore:
     def __init__(self, path: Optional[str]):
         self.path = path
         self.profiles: dict[str, ProcessProfile] = {}
-        self.learning_sec = 0.0          # 누적 학습 시간 (베이스라인이 얼마나 믿을 만한지)
+        self.learning_sec = 0.0
         if path and os.path.exists(path):
             self._load()
 
@@ -98,7 +92,7 @@ class ProfileStore:
                "profiles": {k: asdict(p) for k, p in self.profiles.items()}}
         d = os.path.dirname(os.path.abspath(self.path))
         fd, tmp = tempfile.mkstemp(dir=d, suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:   # 원자적 저장 (중간에 죽어도 안 깨짐)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False, indent=1)
         os.replace(tmp, self.path)
 

@@ -17,11 +17,10 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Optional
 
-
 @dataclass
 class Evidence:
     eid: str
-    kind: str            # net | host | base | rule
+    kind: str
     title: str
     proc_key: str = ""
     sid: int = 0
@@ -30,11 +29,9 @@ class Evidence:
     def to_dict(self) -> dict:
         return asdict(self)
 
-
 def wireshark_filter(proto: str, lip: str, lport: int, rip: str, rport: int) -> str:
     l4 = "tcp" if proto == "tcp" else "udp"
     return (f"ip.addr=={lip} && ip.addr=={rip} && {l4}.port=={lport} && {l4}.port=={rport}")
-
 
 class EvidenceStore:
     PREFIX = {"net": "E", "host": "H", "base": "B", "rule": "R"}
@@ -43,7 +40,7 @@ class EvidenceStore:
         self.items: dict[str, Evidence] = {}
         self._index: dict[tuple, str] = {}
         self._count = {k: 0 for k in self.PREFIX}
-        self._sessions: dict[int, tuple] = {}      # sid -> (세션 객체, orient 결과, 표시 이름)
+        self._sessions: dict[int, tuple] = {}
 
     def _new(self, kind: str, dedup: tuple, title: str, proc_key: str, sid: int = 0,
              data: Optional[dict] = None) -> str:
@@ -55,7 +52,6 @@ class EvidenceStore:
         self._index[dedup] = eid
         return eid
 
-    # ------------------------------------------------------------ 종류별 등록
     def net(self, proc_key: str, s, o: tuple, label: str) -> str:
         eid = self._new("net", ("net", s.sid), f"세션 #{s.sid} {s.proto.upper()} → {label}",
                         proc_key, s.sid)
@@ -86,7 +82,6 @@ class EvidenceStore:
         return self._new("rule", ("rule", proc_key, f.title), f"규칙 탐지: {f.title}", proc_key,
                          data=data)
 
-    # ------------------------------------------------------------ 갱신/조회
     def _refresh_one(self, eid: str) -> None:
         ev = self.items[eid]
         s, o, label = self._sessions[ev.sid]

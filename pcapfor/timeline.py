@@ -11,12 +11,10 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
-# 4단계 확신도 (탐지·피해 장부·보고서가 같은 값을 쓴다)
 CONFIRMED = "확인됨"
 PARTIAL = "일부 확인됨"
 ESTIMATED = "추정됨"
 UNKNOWN = "확인 불가"
-
 
 def level_of(risk: float) -> str:
     if risk >= 6:
@@ -27,11 +25,9 @@ def level_of(risk: float) -> str:
         return "낮음"
     return "정보"
 
-
 def _order(e) -> tuple:
     """같은 시각이면 맥락 이벤트(실행 관측 등)를 먼저 둔다."""
     return (e.ts, e.points > 0)
-
 
 @dataclass
 class Event:
@@ -45,14 +41,13 @@ class Event:
     certainty: str = CONFIRMED
     dest: str = ""
     evidence: list = field(default_factory=list)
-    risk: float = 0.0        # 이 이벤트 시점의 누적 위험도
+    risk: float = 0.0
     level: str = "정보"
-    evidence_ids: list = field(default_factory=list)   # 근거 증거 ID (E-/H-/B-/R-)
-    measure: dict = field(default_factory=dict)        # 판단에 쓴 실제 측정값 ("summary" + 원값)
+    evidence_ids: list = field(default_factory=list)
+    measure: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return asdict(self)
-
 
 @dataclass
 class Suggestion:
@@ -61,12 +56,11 @@ class Suggestion:
     proc_key: str
     proc_name: str
     pid: int
-    start_time: float          # PID 재사용 확인용
+    start_time: float
     risk: float
-    ips: list                  # 차단 후보 원격 IP
-    dests: list                # 표시용 목적지 이름
-    reasons: list              # 근거가 된 점수 이벤트 문장
-
+    ips: list
+    dests: list
+    reasons: list
 
 @dataclass
 class Incident:
@@ -82,7 +76,6 @@ class Incident:
     @property
     def first_anomaly(self) -> float:
         return min((e.ts for e in self.events if e.points > 0), default=self.start)
-
 
 class Timeline:
     def __init__(self, risk_window: float = 1800.0):
@@ -123,7 +116,6 @@ class Timeline:
                 if peak < min_risk:
                     continue
                 start, end = g[0].ts, g[-1].ts
-                # 사건 직전 맥락(실행, 평소 서버 연결)과 사건 중 제안 이벤트를 함께 싣는다
                 ctx = [e for e in evs if e.points == 0 and start - gap <= e.ts <= end + gap]
                 members = sorted(g + ctx, key=_order)
                 out.append(Incident(len(out) + 1, key, g[0].proc_name,

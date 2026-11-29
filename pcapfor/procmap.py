@@ -24,13 +24,12 @@ from typing import Optional
 
 UNATTRIBUTED = "<미귀속>"
 
-
 @dataclass(frozen=True)
 class ProcInfo:
     pid: int
     name: str
-    path: str            # 실행 파일 전체 경로 (권한 부족이면 "")
-    start_time: float    # epoch 초. 0 이면 알 수 없음
+    path: str
+    start_time: float
     ppid: int = 0
     parent_name: str = ""
 
@@ -39,7 +38,6 @@ class ProcInfo:
         """프로파일 키: 경로가 있으면 경로, 없으면 이름 (대소문자 무시)."""
         return (self.path or self.name).lower()
 
-
 def _v4(b16: bytes) -> Optional[str]:
     """IPv6 주소 바이트 -> IPv4 문자열. ::ffff:a.b.c.d 는 a.b.c.d, :: 는 0.0.0.0, 그 외 None."""
     if b16 == b"\x00" * 16:
@@ -47,7 +45,6 @@ def _v4(b16: bytes) -> Optional[str]:
     if b16[:12] == b"\x00" * 10 + b"\xff\xff":
         return socket.inet_ntoa(b16[12:])
     return None
-
 
 class ConnSource:
     """연결 테이블 공급자 인터페이스 (테스트에선 가짜 구현을 끼운다)."""
@@ -62,16 +59,13 @@ class ConnSource:
     def refresh_names(self) -> None:
         """폴링마다 한 번 호출된다 (프로세스 이름/부모 스냅샷 갱신용)."""
 
-
-# --------------------------------------------------------------- Windows 구현
-
 class WindowsConnSource(ConnSource):
     TCP_TABLE_OWNER_PID_ALL = 5
     UDP_TABLE_OWNER_PID = 1
     ERROR_INSUFFICIENT_BUFFER = 122
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     TH32CS_SNAPPROCESS = 0x2
-    _EPOCH_DIFF = 116444736000000000  # 1601-01-01 -> 1970-01-01 (100ns 단위)
+    _EPOCH_DIFF = 116444736000000000
 
     def __init__(self) -> None:
         import ctypes
@@ -106,8 +100,7 @@ class WindowsConnSource(ConnSource):
         k.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
         k.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
 
-        self._names: dict[int, tuple[str, int]] = {}   # pid -> (exe 이름, 부모 pid)
-        # 서비스(svchost 등)의 경로·시작 시각을 읽으려면 관리자 세션에서 SeDebugPrivilege 를 켜야 한다
+        self._names: dict[int, tuple[str, int]] = {}
         self.debug_privilege = self._enable_debug_privilege()
 
     def _enable_debug_privilege(self) -> bool:
@@ -133,20 +126,19 @@ class WindowsConnSource(ConnSource):
                 luid = LUID()
                 if not adv.LookupPrivilegeValueW(None, "SeDebugPrivilege", ct.byref(luid)):
                     return False
-                tp = TOKEN_PRIVILEGES(1, luid, 0x2)   # SE_PRIVILEGE_ENABLED
+                tp = TOKEN_PRIVILEGES(1, luid, 0x2)
                 adv.AdjustTokenPrivileges(token, False, ct.byref(tp), 0, None, None)
-                return ct.get_last_error() == 0       # 1300 = 권한이 토큰에 없음(비관리자)
+                return ct.get_last_error() == 0
             finally:
                 self._k32.CloseHandle(token)
         except (OSError, AttributeError):
             return False
 
-    # -- 연결 테이블
     def _table(self, fn, table_class: int, family: int = socket.AF_INET) -> bytes:
         ct, wt = self._ct, self._wt
         size = wt.DWORD(0)
         fn(None, ct.byref(size), False, family, table_class, 0)
-        for _ in range(4):  # 조회 사이에 테이블이 커질 수 있다
+        for _ in range(4):
             buf = ct.create_string_buffer(size.value or 4)
             ret = fn(buf, ct.byref(size), False, family, table_class, 0)
             if ret == 0:
@@ -161,11 +153,11 @@ class WindowsConnSource(ConnSource):
         if len(raw) >= 4:
             n = struct.unpack_from("<I", raw, 0)[0]
             for i in range(n):
-                off = 4 + i * 24  # MIB_TCPROW_OWNER_PID: DWORD x 6
+                off = 4 + i * 24
                 if off + 24 > len(raw):
                     break
                 pid = struct.unpack_from("<I", raw, off + 20)[0]
-                if pid == 0:      # TIME_WAIT 등 주인 없는 행 (System Idle 로 오귀속 방지)
+                if pid == 0:
                     continue
                 lip = socket.inet_ntoa(raw[off + 4: off + 8])
                 lport = struct.unpack_from(">H", raw, off + 8)[0]
@@ -176,7 +168,7 @@ class WindowsConnSource(ConnSource):
         if len(raw) >= 4:
             n = struct.unpack_from("<I", raw, 0)[0]
             for i in range(n):
-                off = 4 + i * 12  # MIB_UDPROW_OWNER_PID: DWORD x 3
+                off = 4 + i * 12
                 if off + 12 > len(raw):
                     break
                 pid = struct.unpack_from("<I", raw, off + 8)[0]
@@ -185,13 +177,11 @@ class WindowsConnSource(ConnSource):
                 lip = socket.inet_ntoa(raw[off: off + 4])
                 lport = struct.unpack_from(">H", raw, off + 4)[0]
                 out[("udp", lip, lport)] = pid
-        # 듀얼스택(IPv4/IPv6 겸용) 소켓은 IPv6 테이블에만 나온다. 크롬 QUIC 등.
-        # IPv4-mapped(::ffff:a.b.c.d) 와 와일드카드(::)만 IPv4 키로 옮긴다.
         raw = self._table(self._iphlp.GetExtendedTcpTable, self.TCP_TABLE_OWNER_PID_ALL, socket.AF_INET6)
         if len(raw) >= 4:
             n = struct.unpack_from("<I", raw, 0)[0]
             for i in range(n):
-                off = 4 + i * 56  # MIB_TCP6ROW_OWNER_PID
+                off = 4 + i * 56
                 if off + 56 > len(raw):
                     break
                 pid = struct.unpack_from("<I", raw, off + 52)[0]
@@ -205,7 +195,7 @@ class WindowsConnSource(ConnSource):
         if len(raw) >= 4:
             n = struct.unpack_from("<I", raw, 0)[0]
             for i in range(n):
-                off = 4 + i * 28  # MIB_UDP6ROW_OWNER_PID
+                off = 4 + i * 28
                 if off + 28 > len(raw):
                     break
                 pid = struct.unpack_from("<I", raw, off + 24)[0]
@@ -216,7 +206,6 @@ class WindowsConnSource(ConnSource):
                 out.setdefault(("udp", lip, lport), pid)
         return out
 
-    # -- 프로세스 정보
     def refresh_names(self) -> None:
         ct, k = self._ct, self._k32
         snap = k.CreateToolhelp32Snapshot(self.TH32CS_SNAPPROCESS, 0)
@@ -267,12 +256,9 @@ class WindowsConnSource(ConnSource):
         if not name and path:
             name = path.replace("/", "\\").rsplit("\\", 1)[-1]
         if not name and not path:
-            return None  # 이미 종료됐거나 접근 불가
+            return None
         parent = self._names.get(ppid, ("", 0))[0]
         return ProcInfo(pid, name, path, start, ppid, parent)
-
-
-# --------------------------------------------------------------- 귀속기
 
 class ProcessResolver:
     """연결 4-튜플 -> ProcInfo. poll() 을 주기적으로 불러야 한다."""
@@ -281,8 +267,8 @@ class ProcessResolver:
         self.source = source
         self.poll_sec = poll_sec
         self.linger_sec = linger_sec
-        self._conns: dict[tuple, tuple[ProcInfo, float]] = {}  # 연결 -> (프로세스, 마지막 관측)
-        self._procs: dict[int, ProcInfo] = {}                   # pid -> 현재 프로세스
+        self._conns: dict[tuple, tuple[ProcInfo, float]] = {}
+        self._procs: dict[int, ProcInfo] = {}
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -304,7 +290,6 @@ class ProcessResolver:
         for key, pid in conns.items():
             if pid in fresh:
                 continue
-            # 프로세스 정보는 PID 당 recheck_sec 마다만 다시 읽는다 (빠른 재조회 시 부하 억제)
             cached = self._procs.get(pid)
             if cached is not None and now - self._checked.get(pid, 0) < self.recheck_sec:
                 fresh[pid] = cached
@@ -316,7 +301,6 @@ class ProcessResolver:
                 if info is None:
                     continue
                 old = self._procs.get(pid)
-                # PID 재사용 감지: 시작 시각이 달라졌으면 다른 프로세스
                 if old is not None and old.start_time and info.start_time \
                         and abs(old.start_time - info.start_time) > 1.0:
                     self.stats["pid_reuse"] += 1
@@ -325,7 +309,7 @@ class ProcessResolver:
                 info = fresh.get(pid)
                 if info is not None:
                     self._conns[key] = (info, now)
-                    if key[0] == "udp":   # 어떤 로컬 주소에 묶였든 포트로 찾을 수 있게
+                    if key[0] == "udp":
                         self._conns[("udp", "*", key[2])] = (info, now)
             cutoff = now - self.linger_sec
             for key in [k for k, (_, seen) in self._conns.items() if seen < cutoff]:
@@ -350,7 +334,6 @@ class ProcessResolver:
         self.stats["miss"] += 1
         return None
 
-    # -- 백그라운드 폴링
     def wake(self) -> None:
         """조회 실패 시 호출: 다음 주기를 기다리지 않고 곧바로 테이블을 다시 읽게 한다."""
         self._wake.set()
@@ -363,7 +346,7 @@ class ProcessResolver:
                 if self._stop.is_set():
                     break
                 self.poll()
-                time.sleep(self.min_gap)   # 깨우기가 몰려도 CPU 를 잡아먹지 않게
+                time.sleep(self.min_gap)
         self.poll()
         self._thread = threading.Thread(target=loop, daemon=True, name="procmap-poll")
         self._thread.start()
@@ -374,7 +357,6 @@ class ProcessResolver:
         if self._thread:
             self._thread.join(timeout=2)
 
-
 def default_source() -> Optional[ConnSource]:
     """현재 OS 에서 쓸 수 있는 연결 소스. 윈도우가 아니면 None (전부 미귀속)."""
     if sys.platform == "win32":
@@ -383,7 +365,6 @@ def default_source() -> Optional[ConnSource]:
         except (OSError, AttributeError):
             return None
     return None
-
 
 def _diagnose() -> int:
     """python -m pcapfor.procmap : 이 PC 에서 프로세스 귀속이 얼마나 되는지 점검."""
@@ -410,7 +391,6 @@ def _diagnose() -> int:
         st = time.strftime("%H:%M:%S", time.localtime(i.start_time)) if i.start_time else "-"
         print(f"  {i.name:<28} PID {i.pid:<6} 시작 {st}  {i.path or '(경로 없음)'}")
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(_diagnose())
