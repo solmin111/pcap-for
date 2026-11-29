@@ -180,14 +180,14 @@ def detect_web_attacks(data):
     return out
 
 def detect_dir_enum(data):
-    out, allp, errs, first = [], defaultdict(set), defaultdict(set), defaultdict(lambda: INF)
+    out, allp, errs, efirst = [], defaultdict(set), defaultdict(set), defaultdict(lambda: INF)
     for sess, tx in data.http_transactions:
         if not tx.request: continue
-        k = (sess.client, sess.server); p = tx.request.uri.split("?")[0]; allp[k].add(p); first[k] = min(first[k], sess.first_ts)
-        if tx.response and tx.response.status in (403, 404): errs[k].add(p)
+        k = (sess.client, sess.server); p = tx.request.uri.split("?")[0]; allp[k].add(p)
+        if tx.response and tx.response.status in (403, 404): errs[k].add(p); efirst[k] = min(efirst[k], sess.first_ts)
     for (src, dst), paths in allp.items():
         if len(paths) < THRESHOLDS["dirfuzz_min_paths"] or len(errs[(src, dst)]) < THRESHOLDS["dirfuzz_min_errors"]: continue
-        out.append(F("dir_enum", dict(src=src, dst=dst, paths=len(paths), errs=len(errs[(src, dst)])), [f"서로 다른 경로 {len(paths)}개 요청, 그중 404/403 {len(errs[(src, dst)])}개", f"미존재 경로 예시: {', '.join(sorted(errs[(src, dst)])[:10])}"], ts=first[(src, dst)]))
+        out.append(F("dir_enum", dict(src=src, dst=dst, paths=len(paths), errs=len(errs[(src, dst)])), [f"서로 다른 경로 {len(paths)}개 요청, 그중 404/403 {len(errs[(src, dst)])}개", f"미존재 경로 예시: {', '.join(sorted(errs[(src, dst)])[:10])}"], ts=efirst[(src, dst)]))
     return out
 
 RX_TAMPER = re.compile(r"\brole=admin\b|\badmin=true\b|(?:amount|price|balance|quantity|qty|total|cost|discount)=(?:-\d+|0x[0-9a-fA-F]+|\d+e\d+|\d{6,}|100%|0\b)|(\b\w+)=[^&\s]*&\1=", re.I)
