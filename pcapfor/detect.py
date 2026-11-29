@@ -2,7 +2,7 @@ import base64; import math; import re; import statistics; from collections impor
 from ipaddress import ip_address, ip_network; from urllib.parse import unquote_plus
 
 SEVERITY_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
-THRESHOLDS = {"portscan_min_ports": 15, "hostscan_min_hosts": 10, "brute_min_attempts": 8, "dns_min_queries": 20, "dns_label_len": 30, "dns_entropy": 3.5, "dns_len_extreme": 60, "dns_null_min": 20, "beacon_min_events": 8, "beacon_max_cv": 0.15, "beacon_min_interval": 2.0, "beacon_relaxed_cv": 0.35, "beacon_size_cv": 0.10}
+THRESHOLDS = {"portscan_min_ports": 15, "hostscan_min_hosts": 10, "brute_min_attempts": 8, "dns_min_queries": 20, "dns_label_len": 30, "dns_entropy": 3.5, "dns_len_extreme": 60, "dns_null_min": 20, "beacon_min_events": 8, "beacon_max_cv": 0.15, "beacon_min_interval": 2.0, "beacon_relaxed_cv": 0.35, "beacon_size_cv": 0.10, "dirfuzz_min_paths": 15, "dirfuzz_min_errors": 10, "csrf_min_marks": 2}
 INF = float("inf")
 
 @dataclass
@@ -15,6 +15,12 @@ class Finding:
         return SEVERITY_ORDER.get(self.severity, 0)
 
 META = { "portscan": ("high", "recon", "T1046 (Network Service Discovery)", "해당 출발지 IP 차단 여부 검토, 스캔 이후 성공한 연결이 있는지 추적", "포트 스캔 의심: {src} -> {dst}", "{src} 가 {dst} 의 서로 다른 포트 {total}개에 SYN을 보냈고, 그중 {probes}개는 응답이 없는 미완성 연결입니다."), "hostscan": ("medium", "recon", "T1018 (Remote System Discovery)", "출발지 호스트의 감염 여부 점검", "호스트 스윕 의심: {src} (포트 {port})", "{src} 가 포트 {port} 로 호스트 {hosts}대를 차례로 접촉했습니다. 내부망 수평 이동 전 정찰 패턴입니다."), "brute_ftp": ("high", "bruteforce", "T1110 (Brute Force)", "해당 계정 잠금/비밀번호 변경, 출발지 차단", "FTP 브루트포스 의심: {src} -> {dst}", "로그인 실패(530) 응답이 {n}회 관찰되었습니다."), "brute_http": ("high", "bruteforce", "T1110.001 (Password Guessing)", "계정 잠금 정책·레이트 리밋 적용 검토", "HTTP 인증 브루트포스 의심: {src} -> {dst}{uri}", "동일 경로에 인증 실패 응답이 {n}회 반복되었습니다."), "brute_quick": ("medium", "bruteforce", "T1110 (Brute Force)", "인증 로그와 대조하여 실패 로그인 확인", "{svc} 반복 접속 의심: {src} -> {dst}", "{svc}({port}) 로 짧은 연결이 {n}회 반복되었습니다. 암호화 구간이라 내용 대신 연결 패턴으로 판단했습니다."), "cred_ftp": ("high", "credential", "T1040 (Network Sniffing)", "FTPS/SFTP 전환, 노출된 비밀번호 즉시 변경", "FTP 평문 자격증명 노출: {key}", "FTP 로그인 정보가 암호화 없이 전송되었습니다."), "cred_smtp": ("high", "credential", "T1048.003 (Exfiltration Over Unencrypted Protocol), T1040", "해당 계정 비밀번호 즉시 변경, 수신자 주소 차단, 발신 호스트 격리·점검", "SMTP 평문 자격증명·메일 전송: {key}", "SMTP 인증 정보가 암호화 없이 전송되었습니다(base64는 암호화가 아님). 정보 탈취 멀웨어가 수집 데이터를 메일로 내보내는 경로로도 쓰입니다."), "cred_telnet": ("high", "credential", "T1040 (Network Sniffing), T1021 (Remote Services)", "Telnet 비활성화 후 SSH 로 전환, 노출된 계정 비밀번호 즉시 변경", "Telnet 평문 자격증명 노출: {key}", "Telnet 은 로그인 정보와 입력 명령을 암호화 없이 전송합니다. 같은 구간을 캡처한 누구나 계정과 작업 내용을 그대로 볼 수 있습니다."), "cred_basic": ("high", "credential", "T1040 (Network Sniffing)", "HTTPS 적용, 해당 계정 비밀번호 변경", "HTTP Basic 인증 평문 노출: {key}", "Authorization: Basic 헤더는 base64일 뿐 암호화가 아닙니다."), "cred_form": ("medium", "credential", "T1040 (Network Sniffing)", "HTTPS 적용", "HTTP 폼 비밀번호 평문 전송: {key}", "POST {uri} 본문에 비밀번호 필드가 평문으로 포함되어 있습니다."), "web": (None, "webattack", None, "WAF 룰 점검, 해당 엔드포인트 입력 검증 확인, 응답 코드로 성공 여부 판단", "{name} 시도: {src} -> {dst}", "{method} {uri} 에서 공격 패턴이 발견되었습니다."), "dns_tunnel": ("critical", "c2", "T1071.004 (DNS), T1048 (Exfiltration)", "해당 도메인 차단 및 질의 호스트 격리, DNS 로그로 유출량 추정", "DNS 터널링 의심: {dom}", "{dom} 으로 질의 {n}건. 서브도메인 평균 길이 {avg_len:.0f}자, 평균 엔트로피 {avg_entropy:.2f}, 고유 비율 {uniq_ratio:.0%}: 데이터를 서브도메인에 인코딩해 내보내는 패턴입니다."), "dga": ("high", "c2", "T1568.002 (Domain Generation Algorithms)", "질의 호스트의 프로세스/작업 스케줄러 점검", "DGA 의심 (NXDOMAIN 다발): {host}", "{host} 가 서로 다른 도메인 {n}개를 질의했지만 모두 존재하지 않았습니다(NXDOMAIN). 도메인 생성 알고리즘(DGA)으로 C2 서버를 찾는 멀웨어 패턴입니다."), "beacon": ("high", "c2", "T1071 (Application Layer Protocol), T1573 (Encrypted Channel)", "{dst} 평판 조회, 출발 호스트 메모리/자동실행 항목 점검", "C2 비커닝 의심: {src} -> {dst}:{port}", "평균 {mean:.1f}초 간격으로 {n}회 연결 (간격 변동계수 {cv:.3f}). 사람의 통신은 이렇게 규칙적이지 않습니다."), "beacon_jitter": ("medium", "c2", "T1071 (Application Layer Protocol), T1573 (Encrypted Channel)", "{dst} 평판 조회, 출발 호스트 메모리/자동실행 항목 점검", "C2 비커닝 의심: {src} -> {dst}:{port}", "평균 {mean:.1f}초 간격으로 {n}회 연결. 간격은 흔들리지만(변동계수 {cv:.3f}) 매번 비슷한 크기의 데이터를 전송합니다 (크기 변동계수 {scv:.3f}). 주기에 무작위 지연을 섞어 시각 기반 탐지를 피하는 C2 패턴입니다."), "post_c2": ("high", "c2", "T1071.001 (Web Protocols), T1132 (Data Encoding)", "{target} 차단, 요청을 보낸 호스트 격리 후 랜섬웨어 감염 여부 점검", "HTTP POST C2 의심: {clients} -> {target}{path}", "같은 스크립트로 암호화된 16진수 페이로드를 담은 POST 가 {n}회 반복되었습니다. 감염 PC 가 C2 서버에 체크인하는 랜섬웨어 계열의 전형적인 패턴입니다."), "rat": ("high", "c2", "T1113 (Screen Capture), T1041 (Exfiltration Over C2 Channel), T1219", "{server}:{port} 통신 차단, {client} 즉시 격리 후 원격 제어 악성코드 점검", "원격 화면 캡처 유출 의심(RAT): {client} -> {server}:{port}", "비표준 포트 {port} 로 이미지 파일을 {n}회 업로드하고 서버는 짧은 명령만 보냈습니다. 원격 제어 악성코드가 화면을 찍어 공격자에게 보내는 행위로 보입니다."), "arp_ip": ("critical", "spoofing", "T1557.002 (ARP Cache Poisoning)", "정적 ARP/DAI(Dynamic ARP Inspection) 적용, 해당 구간 트래픽 전수 조사", "ARP 스푸핑 의심: {ip} 를 MAC {n}개가 주장", "같은 IP에 대해 서로 다른 MAC 주소가 ARP 응답을 보냈습니다. 중간자(MITM) 공격의 전형적인 흔적입니다."), "arp_mac": ("high", "spoofing", "T1557.002 (ARP Cache Poisoning)", "스위치 MAC 테이블·DHCP 기록으로 정상 소유자 확인, 정적 ARP/DAI 적용, 해당 MAC 장비 격리", "ARP 스푸핑 의심: MAC {mac} 가 IP {n}개를 주장", "한 장비(MAC)가 서로 다른 IP 여러 개의 주인이라고 ARP 로 알렸습니다. 다른 호스트(특히 게이트웨이)의 IP를 사칭해 트래픽을 가로채는 캐시 포이즈닝 패턴입니다."), "ioc_ip": ("critical", "ioc", "-", "해당 IP와 통신한 모든 호스트 격리·점검", "IOC 일치 (IP): {peer}", "침해지표 목록의 IP가 트래픽에 등장했습니다. 예: {key}"), "ioc_dom": ("critical", "ioc", "-", "질의 호스트 격리, DNS 싱크홀 적용", "IOC 일치 (도메인): {qname}", "침해지표 도메인 '{dom}' 에 대한 DNS 질의가 관찰되었습니다."), }
+
+META.update({
+    "dir_enum": ("medium", "recon", "T1595.003 (Wordlist Scanning)", "스캐너 출발지 차단·레이트리밋 적용, 노출된 관리자/백업/설정 경로 점검", "디렉터리 열거(퍼징) 의심: {src} -> {dst}", "{src} 가 {dst} 의 서로 다른 경로 {paths}개를 짧은 시간에 요청했고 그중 {errs}개가 404/403 이었습니다. 숨은 관리자·백업·설정 파일을 찾는 스캐너(퍼징) 패턴입니다."),
+    "csrf": ("high", "webattack", "T1190 (Exploit Public-Facing Application)", "CSRF 토큰·SameSite 쿠키 적용, 서버측에서 금액/권한 값 검증", "CSRF/파라미터 변조 의심: {src} -> {dst}{path}", "상태 변경 요청({path})에서 값·권한 조작 흔적이 {n}건 보입니다: {markers}. 인증된 사용자 권한을 도용하거나 파라미터를 조작하는 패턴입니다."),
+    "session": ("high", "credential", "T1539 (Steal Web Session Cookie)", "강력한 세션 ID 발급, HttpOnly/Secure 쿠키, 서버측 세션 검증·무효화", "세션/쿠키 변조 의심: {src} -> {dst}", "요청 쿠키에 추측·위조된 세션 값이 {n}건 있습니다. 세션 하이재킹·권한 상승 시도로 보입니다."),
+})
 
 def F(rule, kw, ev=(), sids=(), ts=0.0, sev=None, mitre=None):
     s, c, m, r, title, desc = META[rule]; reco = r.format(**kw) if r and "{" in r else r; return Finding(sev or s, c, title.format(**kw), desc.format(**kw), list(ev), mitre or m, reco, list(sids), ts)
@@ -43,7 +49,7 @@ def _printable(b, n=70):
 
 def run_all(data, ioc_path=None):
     findings = []
-    for det in (detect_port_scan, detect_host_scan, detect_bruteforce, detect_cleartext_credentials, detect_web_attacks, detect_dns_tunneling, detect_beaconing, detect_arp_spoofing, detect_http_post_c2, detect_rat_screen_exfil):
+    for det in (detect_port_scan, detect_host_scan, detect_bruteforce, detect_cleartext_credentials, detect_web_attacks, detect_dir_enum, detect_csrf_tamper, detect_session_attack, detect_dns_tunneling, detect_beaconing, detect_arp_spoofing, detect_http_post_c2, detect_rat_screen_exfil):
         findings.extend(det(data))
     if ioc_path: findings.extend(detect_ioc(data, ioc_path))
     findings.sort(key=lambda f: -f.rank); return findings
@@ -153,7 +159,7 @@ def detect_cleartext_credentials(data):
             ev.append(f"비밀번호: {'*' * min(len(m.group(2)), 12)} (본문에 평문 존재)"); out.append(F("cred_form", dict(key=sess.key_str, uri=tx.request.uri), ev, [sess.sid], sess.first_ts))
     return out
 
-WEB_ATTACK_RULES = [ ("SQL 인젝션", "high", "T1190", re.compile(r"(union(\s|\+|/\*.*?\*/)+select|'\s*or\s+'?(?P<t>\w+)'?\s*=\s*'?(?P=t)|sleep\(\d+\)|benchmark\(|information_schema)", re.I)), ("XSS(크로스사이트 스크립팅)", "medium", "T1189", re.compile(r"(<script[\s>]|javascript:|onerror\s*=|onload\s*=|document\.cookie)", re.I)), ("경로 조작/LFI", "high", "T1190", re.compile(r"(\.\./){2,}|/etc/passwd|\\windows\\system32|php://(filter|input)", re.I)), ("Log4Shell(JNDI 조회)", "critical", "T1190", re.compile(r"\$\{jndi:(ldap|rmi|dns)s?://", re.I)), ("Shellshock", "critical", "T1190", re.compile(r"\(\)\s*\{\s*:?\s*;\s*\}\s*;", re.I)), ("명령 주입", "high", "T1190", re.compile(r"(;|\||%3b|%7c)\s*(cat|whoami|wget|curl|nc|bash|powershell)(\s|%20|\+)", re.I)), ]
+WEB_ATTACK_RULES = [ ("SQL 인젝션", "high", "T1190", re.compile(r"(union(\s|\+|/\*.*?\*/)+select|'\s*or\s+'?(?P<t>\w+)'?\s*=\s*'?(?P=t)|sleep\(\d+\)|benchmark\(|information_schema|;\s*drop\s+table)", re.I)), ("XXE(XML 외부 개체)", "high", "T1190", re.compile(r"<!ENTITY\s+%?\s*\w+\s+(?:SYSTEM|PUBLIC)", re.I)), ("임의 파일 업로드(웹쉘)", "critical", "T1505.003", re.compile(r'filename="[^"]*\.(?:jsp|jspx|jsp5|php|phtml|phar|asp|aspx|ashx|shtml)\b|<\?php|<%@\s*page|Runtime\.getRuntime|GIF89a.{0,30}<%', re.I)), ("SSRF(서버측 요청 위조)", "high", "T1190", re.compile(r"169\.254\.169\.254|metadata\.google\.internal|/latest/meta-data|(?:https?|gopher|dict|ftp|file)://(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[?::1\]?|127\.1|2130706433|0x7f[0-9a-f]{6}|169\.254\.|10\.\d|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)|(?:url|uri|proxy|dest|redirect|target|callback|fetch)=(?:file|gopher|dict)://", re.I)), ("경로 조작/LFI", "high", "T1190", re.compile(r"(\.\./){2,}|(\.\.\\){2,}|/etc/passwd|\\windows\\system32|php://(filter|input)|/proc/self/environ", re.I)), ("Log4Shell(JNDI 조회)", "critical", "T1190", re.compile(r"\$\{jndi:(ldap|rmi|dns)s?://", re.I)), ("Shellshock", "critical", "T1190", re.compile(r"\(\)\s*\{\s*:?\s*;\s*\}\s*;", re.I)), ("명령 주입", "high", "T1059", re.compile(r"(?:[;|&]\s*|\|\||&&|\x60|\$\()\s*(?:ls|cat|whoami|id|uname|ping|dir|nc|ncat|netcat|curl|wget|bash|sh|powershell|pwsh|cmd|python|perl|ruby|sleep|timeout|ipconfig|ifconfig|systeminfo|type|echo|rm|chmod|kill)\b", re.I)), ("XSS(크로스사이트 스크립팅)", "medium", "T1189", re.compile(r"(<script[\s>]|javascript:|onerror\s*=|onload\s*=|onfocus\s*=|document\.cookie|<svg[\s/]|<iframe[\s>]|<img[\s>])", re.I)), ]
 
 def detect_web_attacks(data):
     out, seen = [], set()
@@ -171,6 +177,49 @@ def detect_web_attacks(data):
                     seen.add(dedup)
                     out.append(F("web", dict(name=name, src=sess.client, dst=sess.server, method=tx.request.method, uri=tx.request.uri[:120]), [f"일치 문자열: {m.group(0)[:100]}", f"응답 상태: {tx.response.status if tx.response else '(없음)'}"], [sess.sid], sess.first_ts, sev=sev, mitre=f"{mitre} (Exploit Public-Facing Application)"))
                 break
+    return out
+
+def detect_dir_enum(data):
+    out, allp, errs, first = [], defaultdict(set), defaultdict(set), defaultdict(lambda: INF)
+    for sess, tx in data.http_transactions:
+        if not tx.request: continue
+        k = (sess.client, sess.server); p = tx.request.uri.split("?")[0]; allp[k].add(p); first[k] = min(first[k], sess.first_ts)
+        if tx.response and tx.response.status in (403, 404): errs[k].add(p)
+    for (src, dst), paths in allp.items():
+        if len(paths) < THRESHOLDS["dirfuzz_min_paths"] or len(errs[(src, dst)]) < THRESHOLDS["dirfuzz_min_errors"]: continue
+        out.append(F("dir_enum", dict(src=src, dst=dst, paths=len(paths), errs=len(errs[(src, dst)])), [f"서로 다른 경로 {len(paths)}개 요청, 그중 404/403 {len(errs[(src, dst)])}개", f"미존재 경로 예시: {', '.join(sorted(errs[(src, dst)])[:10])}"], ts=first[(src, dst)]))
+    return out
+
+RX_TAMPER = re.compile(r"\brole=admin\b|\badmin=true\b|(?:amount|price|balance|quantity|qty|total|cost|discount)=(?:-\d+|0x[0-9a-fA-F]+|\d+e\d+|\d{6,}|100%|0\b)|(\b\w+)=[^&\s]*&\1=", re.I)
+RX_STATE = re.compile(r"/(?:transfer|buy|update|password|delete|account|user|admin|bank|order|pay|cart|checkout|coupon)", re.I)
+
+def detect_csrf_tamper(data):
+    out, grp, first = [], defaultdict(list), defaultdict(lambda: INF)
+    for sess, tx in data.http_transactions:
+        q = tx.request
+        if not q or q.method not in ("POST", "PUT", "DELETE") or not q.body or not RX_STATE.search(q.uri): continue
+        m = RX_TAMPER.search(unquote_plus(q.body.decode("latin-1", "replace")))
+        if not m: continue
+        k = (sess.client, sess.server, q.uri.split("?")[0]); grp[k].append((m.group(0)[:24], sess.sid)); first[k] = min(first[k], sess.first_ts)
+    for (src, dst, path), items in grp.items():
+        if len(items) < THRESHOLDS["csrf_min_marks"]: continue
+        markers = ", ".join(sorted({mk for mk, _ in items})[:6])
+        out.append(F("csrf", dict(src=src, dst=dst, path=path, n=len(items), markers=markers), [f"조작 흔적 {len(items)}건: {markers}"], [sid for _, sid in items], first[(src, dst, path)]))
+    return out
+
+RX_SESSION = re.compile(r"(?:jsessionid|phpsessid|sessionid|sid)=(?:admin|0{12,}|A{12,})|role=admin|admin=true|<script|(?:\.\.[\\/])|drop\s+table|eyJhbGciOiJ|(\buser_id=)\d+;\s*\1", re.I)
+
+def detect_session_attack(data):
+    out, grp, first, samples = [], defaultdict(list), defaultdict(lambda: INF), defaultdict(list)
+    for sess, tx in data.http_transactions:
+        q = tx.request
+        if not q: continue
+        ck = q.headers.get("cookie", "")
+        if not ck or not RX_SESSION.search(ck): continue
+        k = (sess.client, sess.server); grp[k].append(sess.sid); first[k] = min(first[k], sess.first_ts)
+        if len(samples[k]) < 4: samples[k].append(ck[:48])
+    for (src, dst), sids in grp.items():
+        out.append(F("session", dict(src=src, dst=dst, n=len(sids)), [f"의심 쿠키 {len(sids)}건", "쿠키 예시: " + " | ".join(samples[(src, dst)])], sids, first[(src, dst)]))
     return out
 
 def detect_dns_tunneling(data):
